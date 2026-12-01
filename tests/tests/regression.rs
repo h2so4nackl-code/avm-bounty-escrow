@@ -70,8 +70,8 @@ fn frame(
     b.extend_from_slice(&destination.account_id);
     b.extend_from_slice(&[0x44; 32]);
     b.extend_from_slice(&[0; 8]);
-    b.extend_from_slice(&balance.to_le_bytes());
-    extras(&mut b, &[(2, 1000000)]);
+
+    extras(&mut b, &[(1, balance), (2, 1000000)]);
     b.extend_from_slice(&(state.len() as u32).to_le_bytes());
     b.extend_from_slice(state);
     b.extend_from_slice(&(message.len() as u32).to_le_bytes());
@@ -109,7 +109,7 @@ fn external(
     }
     b.extend_from_slice(body);
     b.extend_from_slice(&[0; 64]);
-    b
+    ecc_message(b, value)
 }
 fn evaluate(
     state: &[u8],
@@ -202,7 +202,7 @@ fn callback_message(
     b.extend_from_slice(&address(1).account_id);
     b.extend_from_slice(&status.to_le_bytes());
     b.extend_from_slice(body);
-    b
+    ecc_message(b, value)
 }
 fn callback(
     state: &[u8],
@@ -407,7 +407,7 @@ fn pay_requires_approval_and_authorization() {
 fn pending_transfer_blocks_second_payment_and_refund() {
     let out = evaluate(&approved(0), WORKER, ids::PAY, &[0], 0, 14);
     assert_eq!(out.outbound_intents.len(), 1);
-    assert_eq!(out.outbound_intents[0].value_main, 300);
+    assert_eq!(out.outbound_intents[0].extra.iter().find(|c| c.currency_id == 1).map_or(0, |c| c.amount), 300);
     assert_eq!(out.callback_intents.len(), 1);
     let s = state_from(&out);
     failure(evaluate(&s, WORKER, ids::PAY, &[0], 0, 15), ERR_PENDING);
@@ -497,7 +497,7 @@ fn refund_excludes_approved_work_and_allows_late_payment() {
     let s = approved(1);
     failure(evaluate(&s, OWNER, ids::REFUND, &[], 0, 99), ERR_DEADLINE);
     let out = evaluate(&s, OWNER, ids::REFUND, &[], 0, 100);
-    assert_eq!(out.outbound_intents[0].value_main, 600);
+    assert_eq!(out.outbound_intents[0].extra.iter().find(|c| c.currency_id == 1).map_or(0, |c| c.amount), 600);
     let s = state_from(&out);
     let s = state_from(&callback(
         &s,
@@ -625,12 +625,12 @@ fn payout_refuses_insolvent_principal_or_missing_fee_reserve() {
     let s = approved(0);
     let message = external(&[0], WORKER, ids::PAY, 0, address(1), false, &[]);
     let b = frame(&message, &s, WORKER, None, address(1), 14, 10000);
-    let mut input = decode_message_input(&b).unwrap();
-    input.balance_main = 999;
+    let insolvent = frame(&message, &s, WORKER, None, address(1), 14, 999);
+    let input = decode_message_input(&insolvent).unwrap();
     failure(Escrow::process_message(input), ERR_BALANCE);
     let mut b = b;
-    // ACMI account extra: u16 count at 276, currency id at 278, amount at 282.
-    b[282..298].copy_from_slice(&9999u128.to_le_bytes());
+    // SDK 0.6.7 ACMI: account ECC1 at 262, ECC2 at 282, ECC2 amount at 286.
+    b[286..302].copy_from_slice(&9999u128.to_le_bytes());
     failure(
         Escrow::process_message(decode_message_input(&b).unwrap()),
         ERR_BALANCE,
@@ -725,4 +725,23 @@ fn generated_action_sequences_preserve_principal_conservation() {
             assert_eq!(st.paid + st.refunded + retained, 1000);
         }
     }
+}
+
+// Test fixture migration: encode an explicit ECC1 amount, never a removed
+// native-value field. Business expectations retain the original amounts.
+fn ecc_message(mut b: Vec<u8>, value: u128) -> Vec<u8> {
+    let old_header = if b[0] == 1 { 208 } else { 192 };
+    let mut extra_offset = old_header;
+    if b[0] == 0 {
+        if b[1] & 1 != 0 { extra_offset += 100; }
+        if b[1] & 4 != 0 { extra_offset += 8; }
+    }
+    if value != 0 {
+        let n=u16::from_le_bytes(b[2..4].try_into().unwrap());
+        b[2..4].copy_from_slice(&(n+1).to_le_bytes());
+        let mut entry=1u32.to_le_bytes().to_vec();entry.extend(value.to_le_bytes());
+        b.splice(extra_offset..extra_offset,entry);
+    }
+    b.drain(16..32);
+    b
 }

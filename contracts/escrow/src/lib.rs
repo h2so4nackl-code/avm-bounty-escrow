@@ -324,8 +324,7 @@ fn process(input: MessageInput<'_>) -> Result<MessageOutput> {
     }
     if method == ids::TOPUP {
         empty(input.message.body())?;
-        if input.message.value_main() != 0
-            || input.message.extra().is_empty()
+        if input.message.extra().is_empty()
             || input
                 .message
                 .extra()
@@ -350,14 +349,14 @@ fn process(input: MessageInput<'_>) -> Result<MessageOutput> {
         if state.funded != 0 {
             return Err(ERR_PHASE);
         }
-        if input.message.value_main() != state.config.total || !input.message.extra().is_empty() {
+        if principal(input.message.extra()) != state.config.total || input.message.extra().iter().any(|c| c.currency_id != PRINCIPAL_ECC) {
             return Err(ERR_VALUE);
         }
-        if input.balance_main < state.config.total {
+        if principal(input.extra) < state.config.total {
             return Err(ERR_BALANCE);
         }
         state.funded = state.config.total;
-        return finish(state, "escrow.funded", 255, input.message.value_main());
+        return finish(state, "escrow.funded", 255, principal(input.message.extra()));
     }
     zero_value(&input)?;
     if state.funded == 0 {
@@ -450,8 +449,8 @@ fn dispatch(
     if state.attempts >= MAX_ATTEMPTS as u64 {
         return Err(ERR_LIMIT);
     }
-    // SHELL fees are funded separately; principal uses value_main.
-    if input.balance_main < state.funded - state.paid - state.refunded {
+    // SHELL fees are funded separately; principal uses NACKL ECC1.
+    if principal(input.extra) < state.funded - state.paid - state.refunded {
         return Err(ERR_BALANCE);
     }
     if !input
@@ -479,9 +478,8 @@ fn dispatch(
     output.outbound_intents.push(OutboundIntent {
         input_index: 0,
         destination,
-        value_main: amount,
-        fuel_fee_shells,
-        extra: vec![],
+                fuel_fee_shells,
+        extra: vec![avm_contract_sdk::CurrencyAmount { currency_id: PRINCIPAL_ECC, amount }],
         method_id: ids::RECEIVE,
         body,
     });
@@ -512,7 +510,7 @@ fn callback(input: MessageInput<'_>, mut state: State) -> Result<MessageOutput> 
         || header.cause_msg_hash == [0; 32]
         || state.receipts.contains(&header.cause_msg_hash)
         || message.has_callback_request()
-        || message.extra.iter().any(|c| c.currency_id != 2)
+        || message.extra.iter().any(|c| c.currency_id != PRINCIPAL_ECC && c.currency_id != 2)
     {
         return Err(ERR_CALLBACK);
     }
@@ -521,7 +519,7 @@ fn callback(input: MessageInput<'_>, mut state: State) -> Result<MessageOutput> 
     // settle a later attempt. Failure callbacks canonically have an empty body.
     let success = header.status_code == 0;
     if success {
-        if message.value_main != 0 || message.body != payment_body(p) {
+        if principal(message.extra) != 0 || message.body != payment_body(p) {
             return Err(ERR_CALLBACK);
         }
         if p.kind == 1 {
@@ -535,7 +533,7 @@ fn callback(input: MessageInput<'_>, mut state: State) -> Result<MessageOutput> 
             }
             state.refunded = state.refunded.checked_add(p.amount).ok_or(ERR_STATE)?;
         }
-    } else if message.value_main != p.amount || !message.body.is_empty() {
+    } else if principal(message.extra) != p.amount || !message.body.is_empty() {
         // Never release the pending lock without the exact principal refund.
         return Err(ERR_CALLBACK);
     }
@@ -607,7 +605,7 @@ fn finish(state: State, name: &str, index: u8, amount: u128) -> Result<MessageOu
 }
 
 fn zero_value(input: &MessageInput<'_>) -> Result<()> {
-    if input.message.value_main() != 0 || !input.message.extra().is_empty() {
+    if !input.message.extra().is_empty() {
         Err(ERR_VALUE)
     } else {
         Ok(())
@@ -679,7 +677,7 @@ fn nonzero_address(a: AccountAddress) -> bool {
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "guest"))]
-avm_contract_sdk::export_message_contract!(Escrow, arena_bytes = 262_144);
+avm_contract_sdk::export_message_contract!(NetworkEscrow, arena_bytes = 262_144);
 
 fn event_class(name: &str) -> Result<u64> {
     match name {
@@ -694,4 +692,23 @@ fn event_class(name: &str) -> Result<u64> {
         "escrow.transfer_failed" => Ok(ids::EVENT_TRANSFER_FAILED),
         _ => Err(ERR_STATE),
     }
+}
+
+/// Explicit principal (NACKL ECC1); SHELL ECC2 is reserved for fuel.
+pub const PRINCIPAL_ECC: u32 = 1;
+pub fn principal(extra: avm_contract_sdk::CurrencyAmounts<'_>) -> u128 {
+    extra.iter().find(|c| c.currency_id == PRINCIPAL_ECC).map_or(0, |c| c.amount)
+}
+
+/// Immutable wallet bindings for a fresh deployment; core rules are unchanged.
+pub type NetworkEscrow = avm_wallet_gateway::Gateway<Escrow,true,NetworkWalletPolicy>;
+
+/// Verified key delegation adds only identities recognized by application state.
+pub struct NetworkWalletPolicy;
+impl avm_wallet_gateway::WalletPolicy for NetworkWalletPolicy {
+    const ENABLED:bool=true;
+    fn has_role(state:&[u8],key:&[u8;32])->bool {
+        State::decode(state).is_ok_and(|s| s.config.owner==*key || s.config.worker==*key)
+    }
+    fn transient(method:u64)->bool { method==ids::TOPUP }
 }

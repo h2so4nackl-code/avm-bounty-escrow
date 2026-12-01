@@ -185,6 +185,12 @@ def run(sdk, output):
             output.write_text(json.dumps({"status":"FAIL", "journal":stand.log}, indent=2)+"\n")
             raise
 
+# SDK067_CLI_WALLET_ROUTE
+if __name__ == "__main__":
+    from sdk067_wallet_journey import run as _sdk067_run
+    _legacy_business_run = run
+    def run(sdk, output): return _sdk067_run(sdk, ROOT, "escrow", output)
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--sdk", type=Path, required=True)
