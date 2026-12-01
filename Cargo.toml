@@ -1,5 +1,5 @@
 [workspace]
-members = ["contracts/escrow", "contracts/receiver", "tests", "vendor/avm-contract-sdk"]
+members = ["support/wallet-gateway", "contracts/escrow", "contracts/receiver", "tests", "vendor/avm-contract-sdk"]
 resolver = "2"
 
 [workspace.package]

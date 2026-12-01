@@ -1,6 +1,7 @@
 [descriptor]
+owner_key_offset = 8
 execution_mode = "message_isolated"
-state_schema_id = "33fbd5f4a594a9729e9c99222acc6adb905c6118a087755fbecd3507add72ca1"
+state_schema_id = "95f8f867587064a3405b4d59516e80e39ee96a1efe404aaca3496958a6f73121"
 
 [abi]
 state_root_type_id = 1
@@ -9,7 +10,7 @@ state_root_type_id = 1
 id = 1
 kind = "fixed_bytes"
 name = "state"
-len = 2768
+len = 8960
 
 [[abi.types]]
 id = 2
@@ -53,7 +54,7 @@ name = "counter"
 
 [[abi.methods]]
 name = "bounty.escrow.deploy"
-input_type_id = 2
+input_type_id = 9
 
 [[abi.methods]]
 name = "bounty.escrow.fund"
@@ -474,3 +475,69 @@ message = "attempt limit"
 status_code = 2009
 name = "insufficient_balance"
 message = "insufficient balance"
+
+[build]
+stack_bytes=32768
+arena_bytes=262144
+max_memory_bytes=524288
+
+[[abi.types]]
+id = 9
+kind = "bytes"
+name = "wallet_bound_constructor"
+
+[[abi.types]]
+id = 10
+kind="bytes"
+name="wallet_setup_args"
+
+[[abi.methods]]
+name="wallet.gateway.initialize"
+input_type_id=10
+
+[[abi.methods]]
+name="wallet.gateway.deploy_child"
+input_type_id=10
+
+[[abi.methods]]
+name="wallet.send"
+input_type_id=10
+
+[[abi.methods]]
+name="wallet.receive"
+
+[[abi.methods]]
+name="wallet.callback"
+
+[[abi.types]]
+id=11
+kind="bytes"
+name="wallet_returned_currencies"
+
+[[abi.types]]
+id=12
+kind="u64"
+name="wallet_execution_status"
+
+[[abi.events]]
+name="wallet.callback"
+
+[[abi.events.fields]]
+id=1
+type_id=11
+name="extra"
+
+[[abi.events.fields]]
+id=2
+type_id=12
+name="status_code"
+
+# SDK067_DYNAMIC_WALLETS_V2: 64 full wallet identities; header 6192 bytes.
+[[abi.methods]]
+name="wallet.gateway.register"
+input_type_id=10
+
+[[abi.errors]]
+status_code=6700
+name="invalid_wallet_route"
+message="invalid setup, identity delegation or wallet route"

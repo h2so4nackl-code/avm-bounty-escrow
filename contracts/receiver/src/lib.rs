@@ -21,7 +21,6 @@ impl Contract for Receiver {
         };
         if !input.state.is_empty()
             || !deploy_init_data(input.message.body()).is_ok_and(|b| b.is_empty())
-            || input.message.value_main() != 0
             || !input.message.extra().is_empty()
         {
             return MessageOutput::failure(ERR_ARGS);
@@ -47,7 +46,7 @@ fn process(input: MessageInput<'_>) -> Result<MessageOutput, u32> {
         if input.caller != Caller::External(owner) {
             return Err(ERR_AUTH);
         }
-        if input.message.value_main() != 0 || !input.message.extra().is_empty() {
+        if !input.message.extra().is_empty() {
             return Err(ERR_ARGS);
         }
         if input.message.method_id() == ids::BIND {
@@ -93,14 +92,14 @@ fn process(input: MessageInput<'_>) -> Result<MessageOutput, u32> {
         || !matches!(body[4], 1 | 2)
         || body[4] == 1 && body[5] >= 8
         || body[4] == 2 && body[5] != 255
-        || !message.extra.is_empty()
+        || message.extra.iter().any(|c| c.currency_id != PRINCIPAL_ECC)
     {
         return Err(ERR_ARGS);
     }
     let attempt = u64::from_le_bytes(array(body, 8).map_err(|_| ERR_ARGS)?);
     let amount = read_u128(body, 16).map_err(|_| ERR_ARGS)?;
     let last_attempt = u64::from_le_bytes(array(b, 96).map_err(|_| ERR_ARGS)?);
-    if attempt <= last_attempt || amount == 0 || message.value_main != amount {
+    if attempt <= last_attempt || amount == 0 || principal(message.extra) != amount {
         return Err(ERR_ARGS);
     }
     let received = read_u128(b, 104)
@@ -126,4 +125,12 @@ pub fn bound_source(state: &[u8]) -> Option<AccountAddress> {
 }
 
 #[cfg(target_arch = "wasm32")]
-avm_contract_sdk::export_message_contract!(Receiver, arena_bytes = 262_144);
+avm_contract_sdk::export_message_contract!(NetworkReceiver, arena_bytes = 262_144);
+
+/// Explicit principal (NACKL ECC1); SHELL ECC2 is reserved for fuel.
+pub const PRINCIPAL_ECC: u32 = 1;
+pub fn principal(extra: avm_contract_sdk::CurrencyAmounts<'_>) -> u128 {
+    extra.iter().find(|c| c.currency_id == PRINCIPAL_ECC).map_or(0, |c| c.amount)
+}
+
+pub type NetworkReceiver = avm_wallet_gateway::Gateway<Receiver,false>;
